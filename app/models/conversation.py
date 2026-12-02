@@ -22,6 +22,7 @@ class Conversation(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime,
         default=datetime.now,
+        onupdate=datetime.now,
         nullable=False,
     )
 
