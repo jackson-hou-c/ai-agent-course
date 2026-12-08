@@ -28,6 +28,10 @@ from app.api.v1.rag_evaluation import router as rag_evaluation_router
 from app.api.v1.enterprise_kb import router as enterprise_kb_router
 
 
+from app.api.v1.mcp_intro import router as mcp_intro_router
+from app.api.v1.agent_mcp import router as agent_mcp_router
+
+
 api_router = APIRouter()
 
 api_router.include_router(health_router, tags=["Health"])
@@ -98,4 +102,13 @@ api_router.include_router(
 api_router.include_router(
     enterprise_kb_router,
     tags=["Enterprise Knowledge Base"],
+)
+
+api_router.include_router(
+    mcp_intro_router,
+    tags=["MCP Intro"],
+)
+api_router.include_router(
+    agent_mcp_router,
+    tags=["Agent MCP"],
 )
