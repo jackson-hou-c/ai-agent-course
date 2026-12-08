@@ -25,6 +25,7 @@ from app.api.v1.document_chunking import router as document_chunking_router
 from app.api.v1.vector_knowledge import router as vector_knowledge_router
 from app.api.v1.advanced_retrieval import router as advanced_retrieval_router
 from app.api.v1.rag_evaluation import router as rag_evaluation_router
+from app.api.v1.enterprise_kb import router as enterprise_kb_router
 
 
 api_router = APIRouter()
@@ -93,4 +94,8 @@ api_router.include_router(
 api_router.include_router(
     rag_evaluation_router,
     tags=["RAG Evaluation"],
+)
+api_router.include_router(
+    enterprise_kb_router,
+    tags=["Enterprise Knowledge Base"],
 )
