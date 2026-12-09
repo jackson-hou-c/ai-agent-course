@@ -1,0 +1,40 @@
+<!-- 1. 减少镜像构建上下文
+2. 避免把 .env 打进镜像
+3. 避免把日志、缓存、虚拟环境打进镜像
+4. 提升 docker build 速度 -->
+
+.git
+.gitignore
+
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+.venv
+venv
+env
+
+.env
+.env.*
+!.env.example
+
+logs/*
+!logs/.gitkeep
+
+storage/*
+!storage/.gitkeep
+
+node_modules
+dist
+build
+
+.DS_Store
+.idea
+.vscode
+
+*.sqlite3
+*.db

@@ -1,0 +1,34 @@
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+pydantic==2.14.4
+pydantic-settings==2.16.3 #环境变量配置
+
+sqlalchemy[asyncio]==2.1.9 #数据库访问
+asyncpg==0.32.0 #数据库访问
+psycopg[binary,pool]==3.3.9 #同步数据库工具、连接池和健康检查
+alembic==1.20.1 #数据库迁移
+
+redis==8.2.0 #缓存、限流、会话
+python-dotenv==1.2.4
+httpx==0.29.0 #调用外部模型、MCP、工具服务
+
+orjson==3.13.0 #更快 JSON 序列化
+python-multipart==0.0.34 #文件上传
+
+langchain==1.5.2 #LangChain Agent 框架
+langchain-core==1.8.5 #LangChain 核心消息、工具和回调
+langchain-openai==1.8.5 #LangChain 的 OpenAI 兼容模型适配
+langchain-community==0.4.2 #LangChain 社区集成
+langchain-chroma==1.2.0 #LangChain 向量数据库集成
+langchain-text-splitters==1.2.0 #文档分段
+langgraph==1.2.25 #LangGraph 工作流和状态图
+langgraph-checkpoint-postgres==3.2.1 #LangGraph PostgreSQL 持久化
+langgraph-supervisor==0.0.31 #多 Agent 主管协作
+langgraph-swarm==0.1.0 #多 Agent Swarm 协作
+chromadb==1.5.9 #本地向量数据库
+
+beautifulsoup4==4.15.0 #HTML 文档解析
+lxml==6.2.1 #HTML/XML 解析器
+pymupdf==2.2 #PDF 文档解析
+python-docx==1.2.0 #Word 文档解析
+mcp[cli]==2.3.0 #MCP 服务和命令行工具

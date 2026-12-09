@@ -31,6 +31,8 @@ from app.api.v1.enterprise_kb import router as enterprise_kb_router
 from app.api.v1.mcp_intro import router as mcp_intro_router
 from app.api.v1.agent_mcp import router as agent_mcp_router
 
+from app.api.v1.docker_deploy import router as docker_deploy_router
+
 
 api_router = APIRouter()
 
@@ -111,4 +113,10 @@ api_router.include_router(
 api_router.include_router(
     agent_mcp_router,
     tags=["Agent MCP"],
+)
+
+
+api_router.include_router(
+    docker_deploy_router,
+    tags=["Docker Deploy"],
 )
