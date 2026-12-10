@@ -19,6 +19,8 @@ from app.redis.client import close_redis
 
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.core.observability import langfuse
+
 # uvicorn app.main:app --reload
 # 启动 Uvicorn，找到 app/main.py 文件里面的 app 对象，把它作为 Web 应用跑起来。
 
@@ -79,6 +81,9 @@ from fastapi.middleware.cors import CORSMiddleware
 async def lifespan(app: FastAPI):
     yield
     await close_redis()
+    
+    yield
+    langfuse.flush()
 
 
 def create_app() -> FastAPI:
