@@ -45,6 +45,17 @@ uv run ruff check app/ab_expert app/rag_inference tests/unit tests/integration
 RUN_INTEGRATION_TESTS=1 uv run pytest -m integration -q
 ```
 
+执行数据库迁移和结构漂移检查：
+
+```bash
+uv run alembic upgrade head
+uv run alembic check
+```
+
+C1 创建的 PostgreSQL 表覆盖消息与工单、问答历史、值班、Outbox、知识文档、
+ACL、Parent-Child Chunk、pgvector Embedding、Query Log、Ingestion Run 和
+Ragas 评估数据。
+
 各部署角色按需安装可选依赖：
 
 ```bash

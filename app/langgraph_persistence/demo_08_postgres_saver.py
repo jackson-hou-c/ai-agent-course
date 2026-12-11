@@ -3,10 +3,9 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from app.langgraph_persistence.graph_factory import build_persistence_graph
 from app.langgraph_persistence.schemas import create_initial_state
 
-
 DB_URI = (
-    "postgresql://postgres:postgres@localhost:5432/"
-    "ai_agent_course?sslmode=disable"
+    "postgresql://agent_user:agent_password@localhost:5432/"
+    "agent_db?sslmode=disable"
 )
 
 

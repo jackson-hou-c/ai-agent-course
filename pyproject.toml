@@ -21,6 +21,7 @@ dependencies = [
     "langgraph-supervisor>=0.0.31",
     "langgraph-swarm>=0.1.0",
     "lxml>=6.2.1",
+    "pgvector",
     "psycopg[binary,pool]>=3.3.9",
     "pydantic-settings>=2.16.3",
     "pymupdf>=2.2",
@@ -37,7 +38,6 @@ rag = [
     "elasticsearch[async]",
     "langfuse",
     "langgraph>=1.2.25",
-    "pgvector",
 ]
 ingestion = [
     "celery[redis]",

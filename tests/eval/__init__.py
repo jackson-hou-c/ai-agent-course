@@ -1,1 +1,1 @@
-"""Offline RAG evaluation tests."""
+"""离线 RAG 评估与回归测试。"""

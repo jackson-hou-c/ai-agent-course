@@ -18,6 +18,9 @@ def test_development_settings_have_safe_rag_defaults() -> None:
     assert settings.embedding_dimension == 1024
     assert settings.reranker_model == "BAAI/bge-reranker-v2-m3"
     assert settings.langfuse_capture_content is False
+    assert settings.database_url.endswith(
+        "agent_user:agent_password@localhost:5432/agent_db"
+    )
 
 
 def test_production_settings_fail_without_required_secrets() -> None:

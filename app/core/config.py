@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     supported_models: str = Field(default="deepseek-chat,qwen-plus,gpt-4o-mini")
 
     database_url: str = Field(
-        default="postgresql+asyncpg://postgres:postgres@localhost:5432/ai_agent_course"
+        default="postgresql+asyncpg://agent_user:agent_password@localhost:5432/agent_db"
     )
     redis_url: str = Field(default="redis://:redis123@localhost:6379/0")
     celery_broker_url: str = Field(default="redis://:redis123@localhost:6379/1")

@@ -1,5 +1,4 @@
-# RAG evaluation tests
+# RAG 评估测试
 
-This directory will contain the Ragas Golden Dataset runners and regression
-checks added in C6. Tests here must use a fixed dataset version and must not
-call the production service.
+该目录用于存放 C6 增加的 Ragas Golden Dataset 运行器和回归检查。
+测试必须固定数据集版本，并且不能调用生产服务。
