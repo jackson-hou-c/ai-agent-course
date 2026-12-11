@@ -179,6 +179,7 @@ class QaHistoryRepository(SqlAlchemyRepository):
         answer_type: str,
         sources: list[dict[str, Any]],
         trace_id: str,
+        last_channel_id: str | None = None,
     ) -> tuple[QATurn, bool]:
         statement = (
             pg_insert(QATurn)
@@ -206,6 +207,7 @@ class QaHistoryRepository(SqlAlchemyRepository):
                 .where(QAProfile.id == profile_id)
                 .values(
                     qa_seq=QAProfile.qa_seq + 1,
+                    last_channel_id=last_channel_id,
                     updated_at=func.now(),
                 )
             )
@@ -382,3 +384,47 @@ class OutboxRepository(SqlAlchemyRepository):
         if existing is None:
             raise RuntimeError("outbox_event conflict did not resolve to a row")
         return existing, False
+
+    async def get(self, event_id: UUID) -> OutboxEvent | None:
+        return await self.session.get(OutboxEvent, event_id)
+
+    async def claim(self, event_id: UUID) -> bool:
+        """将待处理事件原子切换为 processing，防止多个 Worker 重复消费。"""
+        claimed_id = await self.session.scalar(
+            update(OutboxEvent)
+            .where(
+                OutboxEvent.id == event_id,
+                OutboxEvent.status == "pending",
+            )
+            .values(status="processing")
+            .returning(OutboxEvent.id)
+        )
+        return claimed_id is not None
+
+    async def mark_done(self, event_id: UUID) -> None:
+        """把已成功写入业务表的事件标记为完成。"""
+        await self.session.execute(
+            update(OutboxEvent)
+            .where(OutboxEvent.id == event_id)
+            .values(
+                status="done",
+                error_message=None,
+            )
+        )
+
+    async def mark_failed(
+        self,
+        event_id: UUID,
+        *,
+        error_message: str,
+    ) -> None:
+        """记录失败次数和脱敏错误，供后续重试任务扫描。"""
+        await self.session.execute(
+            update(OutboxEvent)
+            .where(OutboxEvent.id == event_id)
+            .values(
+                status="failed",
+                retry_count=OutboxEvent.retry_count + 1,
+                error_message=error_message,
+            )
+        )

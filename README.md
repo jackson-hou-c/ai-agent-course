@@ -56,6 +56,25 @@ C1 创建的 PostgreSQL 表覆盖消息与工单、问答历史、值班、Outbo
 ACL、Parent-Child Chunk、pgvector Embedding、Query Log、Ingestion Run 和
 Ragas 评估数据。
 
+C2 提供当前用户历史与值班接口：
+
+```text
+GET  /api/v1/ab-expert/duty/current
+POST /api/v1/ab-expert/duty/set
+GET  /api/v1/ab-expert/history
+POST /api/v1/ab-expert/history/summary
+```
+
+这些接口通过 `x-api-key`、`x-user-id`、`x-username` 和可选的
+`x-user-role` 完成鉴权。普通用户只能读取本人历史，且只能把自己设置为
+群值班；全局值班仅允许管理员设置。
+
+本地写入一组可检查的 C2 演示数据：
+
+```bash
+uv run python -m scripts.seed_c2_demo
+```
+
 各部署角色按需安装可选依赖：
 
 ```bash

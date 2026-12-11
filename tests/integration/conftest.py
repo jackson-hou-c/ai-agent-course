@@ -24,17 +24,26 @@ def pytest_collection_modifyitems(config, items):
 
 @pytest.fixture
 async def db_session() -> AsyncGenerator[AsyncSession]:
-    engine = create_async_engine(settings.database_url, poolclass=NullPool)
-    session_factory = async_sessionmaker(
-        bind=engine,
-        class_=AsyncSession,
-        expire_on_commit=False,
-    )
+    """为每个测试创建隔离会话。
 
-    async with session_factory() as session:
-        try:
+    Service 内部会正常执行 commit。测试 Fixture 在数据库连接外再包一层
+    事务，因此这些 commit 只提交 Savepoint，测试结束后外层事务统一回滚，
+    不会把测试数据留在开发库中。
+    """
+    engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    async with engine.connect() as connection:
+        outer_transaction = await connection.begin()
+        session_factory = async_sessionmaker(
+            bind=connection,
+            class_=AsyncSession,
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        )
+
+        async with session_factory() as session:
             yield session
-        finally:
-            await session.rollback()
+
+        if outer_transaction.is_active:
+            await outer_transaction.rollback()
 
     await engine.dispose()

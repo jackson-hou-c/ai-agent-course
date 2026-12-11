@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO")
 
     app_api_key: str = Field(default="dev-api-key-123")
+    ab_expert_tenant_id: str = Field(default="default", min_length=1)
 
     default_llm_provider: str = Field(default="deepseek")
     default_model: str = Field(default="deepseek-chat")
