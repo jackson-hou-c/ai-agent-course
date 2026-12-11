@@ -1,16 +1,14 @@
+import os
+
+import pytest
 import requests
 
+pytestmark = pytest.mark.e2e
 
-BASE_URL = "http://127.0.0.1:8000"
-
-
-def print_response(response):
-    print("status_code:", response.status_code)
-    print("headers x-trace-id:", response.headers.get("x-trace-id"))
-    print("json:", response.json())
+BASE_URL = os.getenv("TEST_API_BASE_URL", "http://127.0.0.1:8000")
 
 
-def test_missing_api_key():
+def test_missing_api_key() -> None:
     response = requests.post(
         f"{BASE_URL}/api/v1/chat",
         json={
@@ -22,14 +20,15 @@ def test_missing_api_key():
             ],
             "model": "deepseek-chat",
             "temperature": 0.7,
-            "stream": False
-        }
+            "stream": False,
+        },
+        timeout=10,
     )
 
-    print_response(response)
+    assert response.status_code == 401
 
 
-def test_validation_error():
+def test_validation_error() -> None:
     response = requests.post(
         f"{BASE_URL}/api/v1/chat",
         headers={
@@ -41,14 +40,15 @@ def test_validation_error():
             "messages": [],
             "model": "deepseek-chat",
             "temperature": 3,
-            "stream": False
-        }
+            "stream": False,
+        },
+        timeout=10,
     )
 
-    print_response(response)
+    assert response.status_code == 422
 
 
-def test_business_error():
+def test_business_error() -> None:
     response = requests.post(
         f"{BASE_URL}/api/v1/chat",
         headers={
@@ -65,30 +65,18 @@ def test_business_error():
             ],
             "model": "deepseek-chat",
             "temperature": 0.7,
-            "stream": False
-        }
+            "stream": False,
+        },
+        timeout=10,
     )
 
-    print_response(response)
+    assert response.status_code == 400
 
 
-def test_system_error():
+def test_system_error() -> None:
     response = requests.get(
-        f"{BASE_URL}/api/v1/system-error-demo"
+        f"{BASE_URL}/api/v1/system-error-demo",
+        timeout=10,
     )
 
-    print_response(response)
-
-
-if __name__ == "__main__":
-    print("====== missing api key ======")
-    test_missing_api_key()
-
-    print("====== validation error ======")
-    test_validation_error()
-
-    print("====== business error ======")
-    test_business_error()
-
-    print("====== system error ======")
-    test_system_error()
+    assert response.status_code == 500

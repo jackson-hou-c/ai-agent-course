@@ -1,6 +1,7 @@
 from functools import lru_cache
+from typing import Literal
 
-from pydantic import Field
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -8,8 +9,11 @@ class Settings(BaseSettings):
     app_name: str = Field(default="AI Agent Course API")
     app_env: str = Field(default="development")
     app_version: str = Field(default="0.1.0")
+    app_host: str = Field(default="0.0.0.0")
+    app_port: int = Field(default=8000, ge=1, le=65535)
     api_v1_prefix: str = Field(default="/api/v1")
     debug: bool = Field(default=True)
+    log_level: str = Field(default="INFO")
 
     app_api_key: str = Field(default="dev-api-key-123")
 
@@ -21,6 +25,8 @@ class Settings(BaseSettings):
         default="postgresql+asyncpg://postgres:postgres@localhost:5432/ai_agent_course"
     )
     redis_url: str = Field(default="redis://:redis123@localhost:6379/0")
+    celery_broker_url: str = Field(default="redis://:redis123@localhost:6379/1")
+    celery_result_backend: str = Field(default="redis://:redis123@localhost:6379/2")
     redis_default_ttl_seconds: int = Field(default=300)
     rate_limit_window_seconds: int = Field(default=60)
     rate_limit_max_requests: int = Field(default=20)
@@ -34,10 +40,54 @@ class Settings(BaseSettings):
     dashscope_api_key: str = Field(default="")
     qwen_base_url: str = Field(default="https://dashscope.aliyuncs.com/compatible-mode/v1")
 
+    elasticsearch_url: str = Field(default="http://localhost:9200")
+    elasticsearch_username: str = Field(default="")
+    elasticsearch_password: str = Field(default="")
+    elasticsearch_index_alias: str = Field(default="ab_knowledge_chunks_current")
+    elasticsearch_verify_certs: bool = Field(default=True)
+
+    embedding_provider: Literal["bge_m3", "qwen"] = Field(default="bge_m3")
+    embedding_model: str = Field(default="BAAI/bge-m3")
+    embedding_model_revision: str = Field(default="")
+    embedding_runtime: Literal["flagembedding", "api"] = Field(default="flagembedding")
+    embedding_profile: str = Field(default="bge_m3_dense_v1")
+    embedding_dimension: int = Field(default=1024, ge=1)
+    embedding_api_url: str = Field(default="http://localhost:8001")
+    embedding_batch_size: int = Field(default=16, ge=1)
+    embedding_timeout_seconds: float = Field(default=30.0, gt=0)
+
+    reranker_model: str = Field(default="BAAI/bge-reranker-v2-m3")
+    reranker_model_revision: str = Field(default="")
+    reranker_api_url: str = Field(default="http://localhost:8001")
+    reranker_timeout_seconds: float = Field(default=3.0, gt=0)
+
+    rag_bm25_candidate_k: int = Field(default=30, ge=1)
+    rag_vector_candidate_k: int = Field(default=30, ge=1)
+    rag_rrf_k: int = Field(default=60, ge=1)
+    rag_final_k: int = Field(default=5, ge=1)
+    rag_context_max_tokens: int = Field(default=6000, ge=1)
+    rag_query_rewrite_timeout_ms: int = Field(default=1200, ge=1)
+
+    langfuse_enabled: bool = Field(default=False)
+    langfuse_public_key: str = Field(default="")
+    langfuse_secret_key: str = Field(default="")
+    langfuse_host: str = Field(
+        default="https://cloud.langfuse.com",
+        validation_alias=AliasChoices("LANGFUSE_HOST", "LANGFUSE_BASE_URL"),
+    )
+    langfuse_capture_content: bool = Field(default=False)
+
+    dchat_base_url: str = Field(default="")
+    dchat_bot_id: str = Field(default="")
+    dchat_webhook_token: str = Field(default="")
+    dchat_ack_deadline_ms: int = Field(default=5000, ge=1)
+    dchat_outbound_qps: int = Field(default=5, ge=1)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        extra="ignore",
     )
 
     @property
@@ -47,6 +97,41 @@ class Settings(BaseSettings):
             for model in self.supported_models.split(",")
             if model.strip()
         ]
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.lower() in {"prod", "production"}
+
+    @model_validator(mode="after")
+    def validate_runtime_settings(self) -> "Settings":
+        if self.rag_final_k > self.rag_bm25_candidate_k:
+            raise ValueError("RAG_FINAL_K cannot exceed RAG_BM25_CANDIDATE_K")
+
+        if self.rag_final_k > self.rag_vector_candidate_k:
+            raise ValueError("RAG_FINAL_K cannot exceed RAG_VECTOR_CANDIDATE_K")
+
+        if self.is_production:
+            missing: list[str] = []
+
+            if self.app_api_key == "dev-api-key-123":
+                missing.append("APP_API_KEY")
+            if not self.embedding_model_revision:
+                missing.append("EMBEDDING_MODEL_REVISION")
+            if not self.dchat_base_url:
+                missing.append("DCHAT_BASE_URL")
+            if not self.dchat_webhook_token:
+                missing.append("DCHAT_WEBHOOK_TOKEN")
+            if self.langfuse_enabled and (
+                not self.langfuse_public_key or not self.langfuse_secret_key
+            ):
+                missing.append("LANGFUSE_PUBLIC_KEY/LANGFUSE_SECRET_KEY")
+
+            if missing:
+                raise ValueError(
+                    "Missing production settings: " + ", ".join(missing)
+                )
+
+        return self
 
 
 @lru_cache

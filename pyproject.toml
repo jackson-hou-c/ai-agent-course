@@ -28,7 +28,28 @@ dependencies = [
     "python-multipart>=0.0.34",
     "redis>=8.2.0",
     "sqlalchemy[asyncio]>=2.1.9",
+    "tenacity",
     "uvicorn[standard]>=0.54.0",
+]
+
+[project.optional-dependencies]
+rag = [
+    "elasticsearch[async]",
+    "langfuse",
+    "langgraph>=1.2.25",
+    "pgvector",
+]
+ingestion = [
+    "celery[redis]",
+    "docling",
+]
+inference = [
+    "FlagEmbedding",
+    "torch",
+]
+evaluation = [
+    "datasets",
+    "ragas",
 ]
 
 [project.scripts]
@@ -40,5 +61,39 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "pytest",
+    "pytest-asyncio",
+    "pytest-cov",
     "requests>=2.34.2",
+    "respx",
+    "ruff",
+    "testcontainers",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-m", "not integration and not e2e and not model"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: requires running external services",
+    "e2e: requires a deployed application and external integrations",
+    "model: requires real embedding or reranker model weights",
+]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = [
+    "fastapi.Body",
+    "fastapi.Depends",
+    "fastapi.Header",
+    "fastapi.Path",
+    "fastapi.Query",
 ]
