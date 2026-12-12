@@ -100,6 +100,14 @@ uv run celery -A app.ab_expert.tasks.celery_app:celery_app worker \
 uv run python -m scripts.enqueue_c3_demo
 ```
 
+使用本地 C3 演示数据执行 C4 混合检索：
+
+```bash
+uv run python -m scripts.demo_c4_retrieve
+```
+
+该脚本使用确定性测试向量，只用于验证检索链路和 ACL。
+
 各部署角色按需安装可选依赖：
 
 ```bash

@@ -77,6 +77,7 @@ class Settings(BaseSettings):
     rag_child_min_tokens: int = Field(default=180, ge=1)
     rag_child_max_tokens: int = Field(default=320, ge=1)
     rag_child_overlap_tokens: int = Field(default=50, ge=0)
+    rag_min_rerank_score: float = Field(default=0.05, ge=0.0, le=1.0)
     ingestion_min_content_chars: int = Field(default=50, ge=1)
     ingestion_max_replacement_char_ratio: float = Field(default=0.01, ge=0, le=1)
 

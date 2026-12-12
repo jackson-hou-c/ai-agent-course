@@ -67,7 +67,12 @@ class HttpEmbeddingGateway:
                 dimension=settings.embedding_dimension,
             )
 
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+        # 内部推理地址不应被系统 HTTP_PROXY 接管，避免 localhost 或内网
+        # 服务被错误转发到代理并得到 502。
+        async with httpx.AsyncClient(
+            timeout=self.timeout_seconds,
+            trust_env=False,
+        ) as client:
             response = await client.post(
                 f"{self.base_url}/embed",
                 json={

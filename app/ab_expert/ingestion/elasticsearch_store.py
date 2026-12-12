@@ -66,6 +66,12 @@ class ElasticsearchChunkStore:
         新版本索引并通过 Alias 原子切换。
         """
         if await self.client.indices.exists_alias(name=self.index_alias):
+            # Mapping 只做向后兼容的新增字段同步，确保已有本地索引也能获得
+            # directory_id 等 C4 过滤字段。
+            await self.client.indices.put_mapping(
+                index=self.index_alias,
+                properties=self._mapping()["properties"],
+            )
             return self.index_alias
 
         index_name = f"{self.index_alias}-v1"
@@ -211,6 +217,7 @@ class ElasticsearchChunkStore:
                 "source_id": {"type": "keyword"},
                 "source_type": {"type": "keyword"},
                 "doc_type": {"type": "keyword"},
+                "directory_id": {"type": "keyword"},
                 "version": {"type": "keyword"},
                 "is_latest": {"type": "boolean"},
                 "is_active": {"type": "boolean"},
@@ -242,6 +249,7 @@ class ElasticsearchChunkStore:
             "source_id": document.source_id,
             "source_type": document.source_type,
             "doc_type": document.doc_type,
+            "directory_id": document.directory_id,
             "version": document.source_version,
             "is_latest": document.is_latest,
             "is_active": chunk.is_active,
