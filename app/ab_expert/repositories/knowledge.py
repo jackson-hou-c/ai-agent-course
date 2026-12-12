@@ -199,6 +199,42 @@ class DocumentRepository(SqlAlchemyRepository):
             )
         )
 
+    async def deactivate_version(
+        self,
+        *,
+        tenant_id: str,
+        document_id: UUID,
+    ) -> None:
+        """在索引激活失败时撤销数据库 latest 标记。"""
+        await self.session.execute(
+            update(KnowledgeDocument)
+            .where(
+                KnowledgeDocument.tenant_id == tenant_id,
+                KnowledgeDocument.id == document_id,
+            )
+            .values(is_latest=False)
+        )
+
+    async def restore_latest(
+        self,
+        *,
+        tenant_id: str,
+        document_id: UUID,
+    ) -> None:
+        """新版本激活失败时恢复旧有效版本。"""
+        await self.session.execute(
+            update(KnowledgeDocument)
+            .where(
+                KnowledgeDocument.tenant_id == tenant_id,
+                KnowledgeDocument.id == document_id,
+            )
+            .values(
+                is_latest=True,
+                status="completed",
+                processing_stage="completed",
+            )
+        )
+
     async def replace_acls(
         self,
         *,
@@ -415,6 +451,32 @@ class IngestionRunRepository(SqlAlchemyRepository):
             .values(
                 status=status,
                 metrics=metrics or {},
+                error_code=error_code,
+                error_detail=error_detail,
+                finished_at=datetime.now().astimezone(),
+            )
+        )
+
+    async def fail_running(
+        self,
+        *,
+        document_id: UUID,
+        error_code: str,
+        error_detail: str,
+    ) -> None:
+        """把文档遗留的 running 阶段统一标记为失败。
+
+        某个阶段抛异常时事务会回滚到上一个提交点。该方法保证不会留下
+        永远处于 running 的 Ingestion Run。
+        """
+        await self.session.execute(
+            update(IngestionRun)
+            .where(
+                IngestionRun.document_id == document_id,
+                IngestionRun.status == "running",
+            )
+            .values(
+                status="failed",
                 error_code=error_code,
                 error_detail=error_detail,
                 finished_at=datetime.now().astimezone(),

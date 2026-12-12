@@ -49,10 +49,11 @@ def test_elasticsearch_is_reachable() -> None:
 
     from app.core.config import settings
 
-    response = httpx.get(
-        f"{settings.elasticsearch_url.rstrip('/')}/_cluster/health",
-        timeout=5,
-    )
+    # 本地端口不经过系统 HTTP_PROXY，避免 Docker Desktop 代理返回 502。
+    with httpx.Client(trust_env=False, timeout=5) as client:
+        response = client.get(
+            f"{settings.elasticsearch_url.rstrip('/')}/_cluster/health"
+        )
 
     assert response.status_code == 200
     assert response.json()["status"] in {"green", "yellow"}

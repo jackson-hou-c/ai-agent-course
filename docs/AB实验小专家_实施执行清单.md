@@ -1,7 +1,7 @@
 # AB实验小专家：实施执行清单
 
 > 当前分支：`feature/ab-master`
-> 实施基线：`fe7c3af`
+> 实施基线：`fbc1e85`
 > 输入文档：[企业级 RAG 实现文档](/Users/test/Desktop/python-aiagent/ai-agent-course/ai-agent-course/docs/AB实验小专家_企业级RAG实现文档.md)
 > 使用方式：按阶段实施，每个阶段完成后先检查，再进入下一阶段
 
@@ -272,7 +272,7 @@ docker compose exec postgres psql -U agent_user -d agent_db -c '\dt'
 
 # 五、C2：问答历史与值班最小纵切
 
-> 当前状态：已实现，等待用户验收
+> 当前状态：已验收，进入 C3
 
 ## 目标
 
@@ -361,6 +361,8 @@ POST /api/v1/ab-expert/history/summary
 ---
 
 # 六、C3：文档入库链路
+
+> 当前状态：已实现，等待用户验收
 
 ## 实现顺序
 

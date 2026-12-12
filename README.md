@@ -75,6 +75,31 @@ POST /api/v1/ab-expert/history/summary
 uv run python -m scripts.seed_c2_demo
 ```
 
+本地执行一次 C3 文档入库：
+
+```bash
+uv sync --extra rag --extra ingestion --group dev
+uv run python -m scripts.demo_c3_ingest
+```
+
+该命令使用确定性测试向量，只验证入库链路。测试真实
+`Worker → /embed → BGE-M3` 链路时，分别启动：
+
+```bash
+uv run uvicorn app.rag_inference.api:app --host 127.0.0.1 --port 8001
+```
+
+```bash
+uv run celery -A app.ab_expert.tasks.celery_app:celery_app worker \
+  --loglevel=INFO --queues=ingestion
+```
+
+然后登记文档并投递 Celery 任务：
+
+```bash
+uv run python -m scripts.enqueue_c3_demo
+```
+
 各部署角色按需安装可选依赖：
 
 ```bash

@@ -70,6 +70,52 @@ services:
       timeout: 5s
       retries: 30
 
+  rag-inference:
+    profiles: ["models"]
+    build:
+      context: .
+      dockerfile: docker/rag-inference.Dockerfile
+    container_name: ai_agent_rag_inference
+    restart: unless-stopped
+    environment:
+      EMBEDDING_PROVIDER: bge_m3
+      EMBEDDING_MODEL: BAAI/bge-m3
+      EMBEDDING_PROFILE: bge_m3_dense_v1
+      EMBEDDING_DIMENSION: "1024"
+      RERANKER_MODEL: BAAI/bge-reranker-v2-m3
+      INFERENCE_DEVICE: ${INFERENCE_DEVICE:-auto}
+      INFERENCE_USE_FP16: ${INFERENCE_USE_FP16:-true}
+    ports:
+      - "${RAG_INFERENCE_PORT:-8001}:8001"
+    volumes:
+      - huggingface_cache:/root/.cache/huggingface
+
+  ingestion-worker:
+    profiles: ["workers"]
+    build:
+      context: .
+      dockerfile: docker/ingestion-worker.Dockerfile
+    container_name: ai_agent_ingestion_worker
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agent_user}:${POSTGRES_PASSWORD:-agent_password}@postgres:5432/${POSTGRES_DB:-agent_db}
+      REDIS_URL: redis://:${REDIS_PASSWORD:-redis123}@redis:6379/0
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-redis123}@redis:6379/1
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-redis123}@redis:6379/2
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      EMBEDDING_API_URL: http://rag-inference:8001
+      STORAGE_ROOT: /app/storage/ab_expert
+      AB_EXPERT_TENANT_ID: ${AB_EXPERT_TENANT_ID:-default}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    volumes:
+      - ab_expert_storage:/app/storage/ab_expert
+
 volumes:
   postgres_data:
     name: ab_expert_postgres_data
@@ -77,3 +123,7 @@ volumes:
     name: ab_expert_redis_data
   elasticsearch_data:
     name: ab_expert_elasticsearch_data
+  ab_expert_storage:
+    name: ab_expert_storage
+  huggingface_cache:
+    name: ab_expert_huggingface_cache

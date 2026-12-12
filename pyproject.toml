@@ -35,7 +35,7 @@ dependencies = [
 
 [project.optional-dependencies]
 rag = [
-    "elasticsearch[async]",
+    "elasticsearch[async]>=8.17,<9",
     "langfuse",
     "langgraph>=1.2.25",
 ]

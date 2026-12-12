@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     redis_default_ttl_seconds: int = Field(default=300)
     rate_limit_window_seconds: int = Field(default=60)
     rate_limit_max_requests: int = Field(default=20)
+    storage_root: str = Field(default="storage/ab_expert")
 
     openai_api_key: str = Field(default="")
     openai_base_url: str = Field(default="https://api.openai.com/v1")
@@ -46,6 +47,7 @@ class Settings(BaseSettings):
     elasticsearch_password: str = Field(default="")
     elasticsearch_index_alias: str = Field(default="ab_knowledge_chunks_current")
     elasticsearch_verify_certs: bool = Field(default=True)
+    elasticsearch_request_timeout_seconds: float = Field(default=10.0, gt=0)
 
     embedding_provider: Literal["bge_m3", "qwen"] = Field(default="bge_m3")
     embedding_model: str = Field(default="BAAI/bge-m3")
@@ -56,6 +58,8 @@ class Settings(BaseSettings):
     embedding_api_url: str = Field(default="http://localhost:8001")
     embedding_batch_size: int = Field(default=16, ge=1)
     embedding_timeout_seconds: float = Field(default=30.0, gt=0)
+    inference_device: str = Field(default="auto")
+    inference_use_fp16: bool = Field(default=True)
 
     reranker_model: str = Field(default="BAAI/bge-reranker-v2-m3")
     reranker_model_revision: str = Field(default="")
@@ -68,6 +72,13 @@ class Settings(BaseSettings):
     rag_final_k: int = Field(default=5, ge=1)
     rag_context_max_tokens: int = Field(default=6000, ge=1)
     rag_query_rewrite_timeout_ms: int = Field(default=1200, ge=1)
+    rag_parent_min_tokens: int = Field(default=600, ge=1)
+    rag_parent_max_tokens: int = Field(default=1200, ge=1)
+    rag_child_min_tokens: int = Field(default=180, ge=1)
+    rag_child_max_tokens: int = Field(default=320, ge=1)
+    rag_child_overlap_tokens: int = Field(default=50, ge=0)
+    ingestion_min_content_chars: int = Field(default=50, ge=1)
+    ingestion_max_replacement_char_ratio: float = Field(default=0.01, ge=0, le=1)
 
     langfuse_enabled: bool = Field(default=False)
     langfuse_public_key: str = Field(default="")
@@ -110,6 +121,14 @@ class Settings(BaseSettings):
 
         if self.rag_final_k > self.rag_vector_candidate_k:
             raise ValueError("RAG_FINAL_K cannot exceed RAG_VECTOR_CANDIDATE_K")
+        if self.rag_parent_min_tokens > self.rag_parent_max_tokens:
+            raise ValueError("RAG_PARENT_MIN_TOKENS cannot exceed RAG_PARENT_MAX_TOKENS")
+        if self.rag_child_min_tokens > self.rag_child_max_tokens:
+            raise ValueError("RAG_CHILD_MIN_TOKENS cannot exceed RAG_CHILD_MAX_TOKENS")
+        if self.rag_child_overlap_tokens >= self.rag_child_max_tokens:
+            raise ValueError(
+                "RAG_CHILD_OVERLAP_TOKENS must be less than RAG_CHILD_MAX_TOKENS"
+            )
 
         if self.is_production:
             missing: list[str] = []
