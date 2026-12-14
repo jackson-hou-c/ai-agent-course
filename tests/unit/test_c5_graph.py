@@ -72,6 +72,16 @@ class BadCitationAnswerGenerator:
         )
 
 
+class AbstainingAnswerGenerator:
+    """模拟 LLM 判断资料不足并返回合法的 abstained 结构化答案。"""
+
+    async def generate(self, **kwargs):
+        return AnswerDraft(
+            status="abstained",
+            answer="当前资料无法确认实时状态，需要转值班处理。",
+        )
+
+
 class FailingKnowledgeAgent:
     async def retrieve(self, **kwargs):
         raise TimeoutError("knowledge agent timeout")
@@ -244,3 +254,21 @@ async def test_agent_and_answer_failures_fall_back_to_duty() -> None:
     assert agent_result["answer_status"] == "transferred"
     assert answer_result["citation_valid"] is False
     assert answer_result["answer_status"] == "transferred"
+
+
+@pytest.mark.asyncio
+async def test_valid_abstained_answer_routes_to_duty() -> None:
+    """合法 abstained 不能当成成功回答，必须进入 query_duty。"""
+    graph = build_graph(
+        evidence_response(),
+        answer_generator=AbstainingAnswerGenerator(),
+    )
+
+    result = await graph.ainvoke(
+        initial_state("美东资源池现在还剩多少槽位？")
+    )
+
+    assert result["citation_valid"] is True
+    assert result["route"] == "TRANSFER"
+    assert result["answer_status"] == "transferred"
+    assert "尚未配置值班人" in result["final_answer"]

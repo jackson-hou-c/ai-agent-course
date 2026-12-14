@@ -11,16 +11,21 @@ from app.ab_expert.ingestion.embedding import (
     EmbeddingGateway,
     HttpEmbeddingGateway,
 )
+from app.ab_expert.observability import NoopTraceRecorder, TraceRecorder
 from app.ab_expert.retrieval.context_builder import ContextBuilder, SelectedEvidence
 from app.ab_expert.retrieval.fusion import RRFFuser
 from app.ab_expert.retrieval.keyword_search import ElasticsearchKeywordSearcher
 from app.ab_expert.retrieval.permissions import PermissionResolver
 from app.ab_expert.retrieval.postgres import PostgresChunkStore
-from app.ab_expert.retrieval.query_rewrite import AbQueryRewriter
+from app.ab_expert.retrieval.query_rewrite import (
+    AbQueryRewriter,
+    QueryRewriteResult,
+)
 from app.ab_expert.retrieval.reranker import HttpRerankerGateway, RerankerGateway
 from app.ab_expert.retrieval.schemas import (
     Candidate,
     RequestContext,
+    RetrievalOptions,
     RetrievalResponse,
     SearchFilters,
 )
@@ -48,6 +53,7 @@ class KnowledgeRetrievalService:
         postgres_store: PostgresChunkStore | None = None,
         query_rewriter: AbQueryRewriter | None = None,
         context_builder: ContextBuilder | None = None,
+        tracer: TraceRecorder | None = None,
     ):
         self.embedding_gateway = embedding_gateway or HttpEmbeddingGateway()
         self.reranker = reranker or HttpRerankerGateway()
@@ -59,6 +65,7 @@ class KnowledgeRetrievalService:
         self.context_builder = context_builder or ContextBuilder()
         self.permission_resolver = PermissionResolver()
         self.fuser = RRFFuser(k=settings.rag_rrf_k)
+        self.tracer = tracer or NoopTraceRecorder()
 
     async def close(self) -> None:
         """释放 Elasticsearch Search Client。"""
@@ -71,31 +78,58 @@ class KnowledgeRetrievalService:
         context: RequestContext,
         filters: SearchFilters | None = None,
         top_k: int | None = None,
+        options: RetrievalOptions | None = None,
     ) -> RetrievalResponse:
         """执行一次完整的混合检索。"""
         filters = filters or SearchFilters()
+        options = options or RetrievalOptions()
         final_k = min(top_k or settings.rag_final_k, settings.rag_final_k)
         allowed_principals = self.permission_resolver.resolve(context)
         timings: dict[str, float] = {}
         degraded_reasons: list[str] = []
 
-        started = time.perf_counter()
-        rewrite = self.query_rewriter.rewrite(question)
-        timings["rewrite_ms"] = (time.perf_counter() - started) * 1000
+        with self.tracer.stage(
+            name="query_rewrite",
+            metadata={"enabled": options.use_query_rewrite},
+            input_value=self.tracer.content(question),
+        ) as observation:
+            started = time.perf_counter()
+            rewrite = (
+                self.query_rewriter.rewrite(question)
+                if options.use_query_rewrite
+                else QueryRewriteResult(
+                    original_query=question,
+                    rewritten_query=question,
+                )
+            )
+            timings["rewrite_ms"] = (time.perf_counter() - started) * 1000
+            observation.update(
+                output=self.tracer.content(
+                    {"rewritten_query": rewrite.rewritten_query}
+                ),
+                metadata={"elapsed_ms": timings["rewrite_ms"]},
+            )
 
         started = time.perf_counter()
-        keyword_task = self.keyword_searcher.search(
-            query=rewrite.rewritten_query,
-            tenant_id=context.tenant_id,
-            allowed_principals=allowed_principals,
-            filters=filters,
-            limit=settings.rag_bm25_candidate_k,
+        keyword_task = (
+            self._keyword_search(
+                query=rewrite.rewritten_query,
+                tenant_id=context.tenant_id,
+                allowed_principals=allowed_principals,
+                filters=filters,
+            )
+            if options.use_bm25
+            else asyncio.sleep(0, result=[])
         )
-        vector_task = self._vector_search(
-            query=rewrite.rewritten_query,
-            context=context,
-            allowed_principals=allowed_principals,
-            filters=filters,
+        vector_task = (
+            self._vector_search(
+                query=rewrite.rewritten_query,
+                context=context,
+                allowed_principals=allowed_principals,
+                filters=filters,
+            )
+            if options.use_vector
+            else asyncio.sleep(0, result=[])
         )
         keyword_result, vector_result = await asyncio.gather(
             keyword_task,
@@ -115,16 +149,31 @@ class KnowledgeRetrievalService:
         else:
             vector_candidates = vector_result
 
-        started = time.perf_counter()
-        verified_candidates, rejected_candidates = (
-            await self._post_verify_candidates(
-                candidates=keyword_candidates + vector_candidates,
-                context=context,
-                allowed_principals=allowed_principals,
-                filters=filters,
+        with self.tracer.stage(
+            name="postgres_acl_version_revalidation",
+            metadata={
+                "input_candidate_count": (
+                    len(keyword_candidates) + len(vector_candidates)
+                )
+            },
+        ) as observation:
+            started = time.perf_counter()
+            verified_candidates, rejected_candidates = (
+                await self._post_verify_candidates(
+                    candidates=keyword_candidates + vector_candidates,
+                    context=context,
+                    allowed_principals=allowed_principals,
+                    filters=filters,
+                )
             )
-        )
-        timings["post_verify_ms"] = (time.perf_counter() - started) * 1000
+            timings["post_verify_ms"] = (time.perf_counter() - started) * 1000
+            observation.update(
+                metadata={
+                    "verified_candidate_count": len(verified_candidates),
+                    "rejected_candidate_count": len(rejected_candidates),
+                    "elapsed_ms": timings["post_verify_ms"],
+                }
+            )
 
         keyword_verified = [
             candidate
@@ -139,9 +188,24 @@ class KnowledgeRetrievalService:
         keyword_verified.sort(key=lambda item: item.keyword_rank or 0)
         vector_verified.sort(key=lambda item: item.vector_rank or 0)
 
-        started = time.perf_counter()
-        fused = self.fuser.fuse(keyword_verified, vector_verified)
-        timings["rrf_ms"] = (time.perf_counter() - started) * 1000
+        with self.tracer.stage(
+            name="rrf_fusion",
+            metadata={
+                "keyword_candidate_count": len(keyword_verified),
+                "vector_candidate_count": len(vector_verified),
+                "rrf_k": settings.rag_rrf_k,
+            },
+        ) as observation:
+            started = time.perf_counter()
+            fused = self.fuser.fuse(keyword_verified, vector_verified)
+            timings["rrf_ms"] = (time.perf_counter() - started) * 1000
+            observation.update(
+                output={
+                    "fused_candidate_count": len(fused),
+                    "top_rrf_score": fused[0].rrf_score if fused else None,
+                },
+                metadata={"elapsed_ms": timings["rrf_ms"]},
+            )
         rerank_by_chunk_id: dict = {}
 
         fallback_reason: str | None = None
@@ -151,29 +215,64 @@ class KnowledgeRetrievalService:
         if not fused:
             fallback_reason = "no_retrieval_results"
         else:
-            started = time.perf_counter()
-            try:
-                reranked = await self.reranker.rerank(
-                    query=rewrite.rewritten_query,
-                    candidates=fused,
-                    top_n=final_k,
+            with self.tracer.stage(
+                name="reranker",
+                as_type="retriever",
+                metadata={
+                    "enabled": options.use_reranker,
+                    "input_candidate_count": len(fused),
+                },
+            ) as observation:
+                started = time.perf_counter()
+                if options.use_reranker:
+                    try:
+                        reranked = await self.reranker.rerank(
+                            query=rewrite.rewritten_query,
+                            candidates=fused,
+                            top_n=final_k,
+                        )
+                        rerank_by_chunk_id = {
+                            candidate.chunk_id: candidate
+                            for candidate in reranked
+                        }
+                        reranker_used = True
+                    except Exception:
+                        degraded_reasons.append("reranker_unavailable")
+                        reranked = fused[:final_k]
+                else:
+                    reranked = fused[:final_k]
+                    degraded_reasons.append("reranker_disabled")
+                timings["rerank_ms"] = (
+                    time.perf_counter() - started
+                ) * 1000
+                observation.update(
+                    output={
+                        "reranked_count": len(reranked),
+                        "top_rerank_score": (
+                            reranked[0].rerank_score if reranked else None
+                        ),
+                        "used": reranker_used,
+                    },
+                    metadata={
+                        "elapsed_ms": timings["rerank_ms"],
+                        "degraded_reasons": degraded_reasons,
+                    },
                 )
-                rerank_by_chunk_id = {
-                    candidate.chunk_id: candidate for candidate in reranked
-                }
-                reranker_used = True
-            except Exception:
-                degraded_reasons.append("reranker_unavailable")
-                reranked = fused[:final_k]
-            timings["rerank_ms"] = (time.perf_counter() - started) * 1000
 
             if (
                 reranker_used
                 and reranked
-                and (reranked[0].rerank_score or 0.0)
-                < settings.rag_min_rerank_score
             ):
-                fallback_reason = "top_score_below_threshold"
+                above_threshold = [
+                    candidate
+                    for candidate in reranked
+                    if (candidate.rerank_score or 0.0)
+                    >= settings.rag_min_rerank_score
+                ]
+                if above_threshold:
+                    reranked = above_threshold
+                else:
+                    fallback_reason = "top_score_below_threshold"
 
         # RRF 会生成新的 Candidate，Reranker 再返回带分数的副本。这里回填到
         # fused 候选上，保证 candidate_snapshot 能同时还原两阶段分数。
@@ -183,27 +282,39 @@ class KnowledgeRetrievalService:
                 candidate.rerank_score = reranked_candidate.rerank_score
                 candidate.rerank_rank = reranked_candidate.rerank_rank
 
-        started = time.perf_counter()
         evidence = []
         sources = []
         context_text = ""
-        if not fallback_reason:
-            selected = await self._load_selected_evidence(
-                candidates=reranked,
-                context=context,
-                allowed_principals=allowed_principals,
-                filters=filters,
+        with self.tracer.stage(
+            name="parent_context_build",
+            metadata={"selected_candidate_count": len(reranked)},
+        ) as observation:
+            started = time.perf_counter()
+            if not fallback_reason:
+                selected = await self._load_selected_evidence(
+                    candidates=reranked,
+                    context=context,
+                    allowed_principals=allowed_principals,
+                    filters=filters,
+                )
+                built = self.context_builder.build(
+                    selected=selected,
+                    max_tokens=settings.rag_context_max_tokens,
+                )
+                evidence = built.evidence
+                sources = built.sources
+                context_text = built.context
+                if not evidence:
+                    fallback_reason = "no_accessible_evidence"
+            timings["context_ms"] = (time.perf_counter() - started) * 1000
+            observation.update(
+                output={
+                    "evidence_count": len(evidence),
+                    "context_length": len(context_text),
+                    "fallback_reason": fallback_reason,
+                },
+                metadata={"elapsed_ms": timings["context_ms"]},
             )
-            built = self.context_builder.build(
-                selected=selected,
-                max_tokens=settings.rag_context_max_tokens,
-            )
-            evidence = built.evidence
-            sources = built.sources
-            context_text = built.context
-            if not evidence:
-                fallback_reason = "no_accessible_evidence"
-        timings["context_ms"] = (time.perf_counter() - started) * 1000
 
         selected_ids = {item.child_chunk_id for item in evidence}
         snapshot = self._candidate_snapshot(
@@ -233,7 +344,37 @@ class KnowledgeRetrievalService:
                 settings.embedding_profile,
             ),
             reranker_used=reranker_used,
+            retrieval_mode=options.mode_name,
         )
+
+    async def _keyword_search(
+        self,
+        *,
+        query: str,
+        tenant_id: str,
+        allowed_principals: list[str],
+        filters: SearchFilters,
+    ) -> list[Candidate]:
+        """执行 BM25，并把候选数量与耗时写入 Langfuse Retriever Stage。"""
+        with self.tracer.stage(
+            name="elasticsearch_bm25",
+            as_type="retriever",
+            metadata={"candidate_k": settings.rag_bm25_candidate_k},
+        ) as observation:
+            started = time.perf_counter()
+            candidates = await self.keyword_searcher.search(
+                query=query,
+                tenant_id=tenant_id,
+                allowed_principals=allowed_principals,
+                filters=filters,
+                limit=settings.rag_bm25_candidate_k,
+            )
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            observation.update(
+                output={"candidate_count": len(candidates)},
+                metadata={"elapsed_ms": elapsed_ms},
+            )
+            return candidates
 
     async def _vector_search(
         self,
@@ -243,20 +384,35 @@ class KnowledgeRetrievalService:
         allowed_principals: list[str],
         filters: SearchFilters,
     ) -> list[Candidate]:
-        query_embedding = await self.embedding_gateway.embed_query(query)
-        profile = getattr(
-            self.embedding_gateway,
-            "profile",
-            settings.embedding_profile,
-        )
-        return await self.postgres_store.vector_search(
-            tenant_id=context.tenant_id,
-            embedding_profile=profile,
-            query_embedding=query_embedding,
-            allowed_principals=allowed_principals,
-            filters=filters,
-            limit=settings.rag_vector_candidate_k,
-        )
+        with self.tracer.stage(
+            name="pgvector_vector_search",
+            as_type="retriever",
+            metadata={"candidate_k": settings.rag_vector_candidate_k},
+        ) as observation:
+            started = time.perf_counter()
+            query_embedding = await self.embedding_gateway.embed_query(query)
+            profile = getattr(
+                self.embedding_gateway,
+                "profile",
+                settings.embedding_profile,
+            )
+            candidates = await self.postgres_store.vector_search(
+                tenant_id=context.tenant_id,
+                embedding_profile=profile,
+                query_embedding=query_embedding,
+                allowed_principals=allowed_principals,
+                filters=filters,
+                limit=settings.rag_vector_candidate_k,
+            )
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            observation.update(
+                output={
+                    "candidate_count": len(candidates),
+                    "embedding_profile": profile,
+                },
+                metadata={"elapsed_ms": elapsed_ms},
+            )
+            return candidates
 
     async def _post_verify_candidates(
         self,

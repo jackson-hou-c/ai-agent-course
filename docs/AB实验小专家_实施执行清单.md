@@ -650,6 +650,8 @@ ACK 后异步执行 Agent、检索和模型调用。ACK 不能等待 LLM，也�
 
 # 九、C6：Langfuse 与 Ragas
 
+> 当前状态：已实现，等待用户验收
+
 ## Langfuse
 
 接入目标：
@@ -731,6 +733,31 @@ Ragas 指标是 LLM 辅助判断，ACL、引用和版本仍由确定性规则校
 - 日志不泄漏 Token、ACL 和敏感正文；
 - 评估结果可复现；
 - 配置升级有回归报告和明确门禁。
+
+## 当前实现
+
+- Worker 根 Trace 使用业务 `trace_id` 的确定性 seed；
+- LangGraph、Query Rewrite、BM25、pgvector、PostgreSQL 复核、RRF、
+  Reranker、Parent Context、DChat 均有显式 Stage；
+- LangChain CallbackHandler 记录 Agent 和 Answer LLM 调用；
+- 默认 `LANGFUSE_CAPTURE_CONTENT=false`，只记录长度、计数、耗时和状态；
+- Langfuse Client、Callback 或 flush 失败时自动降级，不影响问答；
+- `knowledge_query_logs.langfuse_trace_id` 保存 Langfuse Trace ID；
+- Golden Dataset 固定为 `ab_expert_golden:v1`，报告保存内容 SHA-256；
+- 支持 BM25-only、Vector-only、Hybrid+RRF、Hybrid+RRF+Reranker；
+- Ragas 0.4.4 负责 Faithfulness、Answer Relevance、Context Relevance 和
+  Answer Correctness；
+- ACL、引用、版本、fallback 和关键词覆盖由确定性规则检查；
+- 运行、逐题结果、聚合指标、门禁和报告写入 PostgreSQL。
+
+## 验证命令
+
+```bash
+uv run python -m scripts.run_c6_evaluation --strategy all
+
+uv run python -m scripts.compare_c6_evaluations \
+  <baseline_run_id> <candidate_run_id>
+```
 
 ---
 

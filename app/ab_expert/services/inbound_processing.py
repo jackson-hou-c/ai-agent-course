@@ -1,12 +1,15 @@
 """Inbound Worker：执行 LangGraph、发送 DChat 并持久化业务结果。"""
 
+import hashlib
 import time
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ab_expert.agent.answer import ANSWER_PROMPT_VERSION
 from app.ab_expert.graph.state import ExpertGraphState, create_initial_state
+from app.ab_expert.observability import NoopTraceRecorder, TraceRecorder
 from app.ab_expert.repositories import (
     InboundTicketRepository,
     KnowledgeQueryLogRepository,
@@ -16,6 +19,7 @@ from app.ab_expert.repositories import (
 from app.ab_expert.schemas.recording import TurnRecordCommand
 from app.ab_expert.services.dchat_service import DChatClient
 from app.ab_expert.services.recorder_service import QaRecorderService
+from app.core.config import settings
 from app.core.exceptions import AppException, ErrorCode
 
 
@@ -40,10 +44,12 @@ class InboundProcessingService:
         *,
         graph,
         dchat_client: DChatClient,
+        tracer: TraceRecorder | None = None,
     ):
         self.session = session
         self.graph = graph
         self.dchat_client = dchat_client
+        self.tracer = tracer or NoopTraceRecorder()
         self.webhooks = WebhookEventRepository(session)
         self.tickets = InboundTicketRepository(session)
         self.outbox = OutboxRepository(session)
@@ -85,77 +91,132 @@ class InboundProcessingService:
         await self.session.commit()
 
         try:
-            (
-                route,
-                answer,
-                answer_status,
-                retrieval,
-                stream_id,
-                already_sent,
-            ) = await self._prepare_reply(
-                event=event,
-                ticket=ticket,
+            business_trace_id = str(
+                event.payload.get("trace_id") or event.message_key
             )
-
-            if not already_sent:
-                async def persist_stream_started(started_stream_id: str) -> None:
-                    """在 finish 前单独提交气泡 ID，缩小重复建流窗口。"""
-                    async with self.session.begin():
-                        await self.tickets.set_dchat_stream_id(
-                            ticket_id=ticket.id,
-                            dchat_stream_id=started_stream_id,
-                        )
-
-                send_result = await self.dchat_client.send_reply(
-                    channel_id=ticket.channel_id,
-                    message_key=ticket.message_key,
-                    text=answer,
-                    message_unique_id=stream_id,
-                    on_stream_started=persist_stream_started,
-                )
-                stream_id = send_result.message_unique_id
-                await self.session.commit()
-                async with self.session.begin():
-                    await self.tickets.mark_reply_sent(
-                        ticket_id=ticket.id,
-                        answer_status=answer_status,
-                        dchat_stream_id=stream_id,
+            with self.tracer.start_trace(
+                business_trace_id=business_trace_id,
+                run_id=run_id,
+                question=ticket.question,
+                metadata={
+                    "message_key": event.message_key,
+                    "ticket_id": str(ticket.id),
+                    "channel_id": ticket.channel_id,
+                    "bot_id": ticket.bot_id,
+                },
+                user_id=_hashed_trace_identifier(
+                    "user",
+                    ticket.dc_user_id,
+                ),
+                session_id=_hashed_trace_identifier(
+                    "session",
+                    f"{ticket.channel_id}:{ticket.dc_user_id}",
+                ),
+                tags=["dchat", "ab-expert"],
+            ) as trace:
+                try:
+                    (
+                        route,
+                        answer,
+                        answer_status,
+                        retrieval,
+                        stream_id,
+                        already_sent,
+                    ) = await self._prepare_reply(
+                        event=event,
+                        ticket=ticket,
+                        callbacks=trace.callbacks,
                     )
 
-            # Graph 和 Retrieval 的读取会隐式开启事务。先结束只读事务，后续
-            # Query Log/Outbox 使用明确的短事务，避免 Session 事务嵌套。
-            await self.session.commit()
+                    if not already_sent:
+                        async def persist_stream_started(
+                            started_stream_id: str,
+                        ) -> None:
+                            """在 finish 前单独提交气泡 ID，缩小重复建流窗口。"""
+                            async with self.session.begin():
+                                await self.tickets.set_dchat_stream_id(
+                                    ticket_id=ticket.id,
+                                    dchat_stream_id=started_stream_id,
+                                )
 
-            if retrieval:
-                await self._write_query_log(
-                    event=event,
-                    ticket=ticket,
-                    answer=answer,
-                    answer_status=answer_status,
-                    retrieval=retrieval,
-                )
-            await self._record_turn(
-                event=event,
-                ticket=ticket,
-                answer=answer,
-                answer_status=answer_status,
-                retrieval=retrieval,
-            )
-            async with self.session.begin():
-                await self.webhooks.mark_status(
-                    run_id=event.run_id,
-                    status="done",
-                )
-                await self.outbox.mark_done_by_key(
-                    f"PROCESS_INBOUND:{event.run_id}"
-                )
-            return {
-                "run_id": run_id,
-                "status": "done",
-                "route": route,
-                "answer_status": answer_status,
-                "message_unique_id": stream_id,
-            }
+                        with self.tracer.stage(
+                            name="dchat_send",
+                            metadata={"send_mode": settings.dchat_send_mode},
+                        ) as observation:
+                            send_result = await self.dchat_client.send_reply(
+                                channel_id=ticket.channel_id,
+                                message_key=ticket.message_key,
+                                text=answer,
+                                message_unique_id=stream_id,
+                                on_stream_started=persist_stream_started,
+                            )
+                            observation.update(
+                                output={
+                                    "success": send_result.success,
+                                    "fallback_used": send_result.fallback_used,
+                                    "stream_id_present": bool(
+                                        send_result.message_unique_id
+                                    ),
+                                }
+                            )
+                        stream_id = send_result.message_unique_id
+                        await self.session.commit()
+                        async with self.session.begin():
+                            await self.tickets.mark_reply_sent(
+                                ticket_id=ticket.id,
+                                answer_status=answer_status,
+                                dchat_stream_id=stream_id,
+                            )
+
+                    # Graph 和 Retrieval 的读取会隐式开启事务。先结束只读事务，
+                    # 后续 Query Log/Outbox 使用明确的短事务。
+                    await self.session.commit()
+
+                    if retrieval:
+                        await self._write_query_log(
+                            event=event,
+                            ticket=ticket,
+                            answer=answer,
+                            answer_status=answer_status,
+                            retrieval=retrieval,
+                            langfuse_trace_id=trace.langfuse_trace_id,
+                        )
+                    await self._record_turn(
+                        event=event,
+                        ticket=ticket,
+                        answer=answer,
+                        answer_status=answer_status,
+                        retrieval=retrieval,
+                    )
+                    async with self.session.begin():
+                        await self.webhooks.mark_status(
+                            run_id=event.run_id,
+                            status="done",
+                        )
+                        await self.outbox.mark_done_by_key(
+                            f"PROCESS_INBOUND:{event.run_id}"
+                        )
+                    result = {
+                        "run_id": run_id,
+                        "status": "done",
+                        "route": route,
+                        "answer_status": answer_status,
+                        "message_unique_id": stream_id,
+                    }
+                    trace.update(
+                        output={
+                            "route": route,
+                            "answer_status": answer_status,
+                            "fallback_reason": retrieval.get(
+                                "fallback_reason"
+                            ),
+                            "dchat_sent": stream_id is not None,
+                        }
+                    )
+                    return result
+                except Exception as exc:
+                    trace.record_error(exc)
+                    raise
         except Exception:
             await self.session.rollback()
             async with self.session.begin():
@@ -170,6 +231,7 @@ class InboundProcessingService:
         *,
         event,
         ticket,
+        callbacks: list[Any] | None = None,
     ) -> tuple[str, str, str, dict[str, Any], str | None, bool]:
         """恢复已有回复计划，或运行 Graph 并持久化新的回复计划。
 
@@ -214,23 +276,40 @@ class InboundProcessingService:
             bot_id=ticket.bot_id,
             question=ticket.question,
         )
-        started = time.perf_counter()
-        result: ExpertGraphState = await self.graph.ainvoke(
-            state,
-            config={
-                "configurable": {"thread_id": event.run_id.hex},
-                "recursion_limit": 30,
-            },
-        )
-        result["timings"] = {
-            **result.get("timings", {}),
-            "graph_total_ms": (time.perf_counter() - started) * 1000,
-        }
+        with self.tracer.stage(
+            name="langgraph_workflow",
+            metadata={"run_id": str(event.run_id)},
+        ) as observation:
+            started = time.perf_counter()
+            result: ExpertGraphState = await self.graph.ainvoke(
+                state,
+                config={
+                    "configurable": {"thread_id": event.run_id.hex},
+                    "recursion_limit": 30,
+                    "callbacks": callbacks or [],
+                },
+            )
+            result["timings"] = {
+                **result.get("timings", {}),
+                "graph_total_ms": (time.perf_counter() - started) * 1000,
+            }
+            observation.update(
+                output={
+                    "route": result.get("route"),
+                    "answer_status": result.get("answer_status"),
+                    "fallback_reason": result.get("fallback_reason"),
+                }
+            )
 
         route = result.get("route") or "KNOWLEDGE_QA"
         answer_status = result.get("answer_status") or "failed"
         answer = result.get("final_answer") or "当前无法处理该问题，请稍后重试。"
         retrieval = result.get("retrieval") or {}
+        if retrieval:
+            retrieval["stage_timings"] = {
+                **retrieval.get("stage_timings", {}),
+                **result.get("timings", {}),
+            }
         stream_id = event.message_unique_id
 
         # Graph 中的只读 SQL 会开启隐式事务。先结束该事务，再以独立短事务
@@ -262,6 +341,7 @@ class InboundProcessingService:
         answer: str,
         answer_status: str,
         retrieval: dict[str, Any],
+        langfuse_trace_id: str | None,
     ) -> None:
         async with self.session.begin():
             existing = await self.query_logs.get_by_message_key(
@@ -288,7 +368,7 @@ class InboundProcessingService:
                 rewritten_question=retrieval.get("rewritten_query"),
                 intent="KNOWLEDGE_QA",
                 metadata_filter={},
-                retrieval_mode="hybrid",
+                retrieval_mode=retrieval.get("retrieval_mode", "hybrid_rerank"),
                 candidate_k=len(retrieval.get("candidate_snapshot", [])),
                 final_k=len(retrieval.get("evidence", [])),
                 candidate_snapshot=retrieval.get("candidate_snapshot", []),
@@ -297,8 +377,11 @@ class InboundProcessingService:
                 answer_status=answer_status,
                 citations=retrieval.get("sources", []),
                 fallback_reason=retrieval.get("fallback_reason"),
+                model=settings.default_model,
+                prompt_version=ANSWER_PROMPT_VERSION,
                 stage_timings=timings,
                 latency_ms=latency_ms,
+                langfuse_trace_id=langfuse_trace_id,
             )
 
     async def _record_turn(
@@ -326,3 +409,9 @@ class InboundProcessingService:
         recorder = QaRecorderService(self.session)
         outbox_id = await recorder.enqueue_turn(command)
         await recorder.process_event(outbox_id)
+
+
+def _hashed_trace_identifier(prefix: str, value: str) -> str:
+    """生成稳定、不可逆的 Langfuse user/session 标识。"""
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:32]
+    return f"{prefix}-{digest}"

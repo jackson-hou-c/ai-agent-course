@@ -10,6 +10,7 @@ from app.ab_expert.agent.answer import (
 )
 from app.ab_expert.agent.knowledge_agent import LangChainKnowledgeAgent
 from app.ab_expert.graph.builder import GraphDependencies, build_expert_graph
+from app.ab_expert.observability import LangfuseTracer
 from app.ab_expert.retrieval.service import KnowledgeRetrievalService
 from app.ab_expert.services.dchat_service import (
     DChatClient,
@@ -43,9 +44,13 @@ async def _process_inbound_run(run_id: str) -> dict:
     全局 Engine 的连接池不能跨事件循环复用，因此任务结束时必须 dispose，
     否则下一次重试可能报 ``Future attached to a different loop``。
     """
+    tracer = LangfuseTracer()
     try:
         async with AsyncSessionLocal() as session:
-            retrieval_service = KnowledgeRetrievalService(session)
+            retrieval_service = KnowledgeRetrievalService(
+                session,
+                tracer=tracer,
+            )
             try:
                 async with AsyncPostgresSaver.from_conn_string(
                     settings.langgraph_checkpoint_url
@@ -56,7 +61,8 @@ async def _process_inbound_run(run_id: str) -> dict:
                             duty_service=DutyService(session),
                             history_service=HistoryService(session),
                             knowledge_agent=LangChainKnowledgeAgent(
-                                retrieval_service
+                                retrieval_service,
+                                tracer=tracer,
                             ),
                             answer_generator=LangChainAnswerGenerator(),
                             citation_validator=CitationValidator(),
@@ -67,11 +73,13 @@ async def _process_inbound_run(run_id: str) -> dict:
                         session,
                         graph=graph,
                         dchat_client=build_dchat_client(),
+                        tracer=tracer,
                     )
                     return await service.process_run(run_id)
             finally:
                 await retrieval_service.close()
     finally:
+        tracer.flush()
         # asyncio.run() 会在本任务结束后关闭事件循环。必须先关闭连接池，
         # 不能让 asyncpg 连接跨到 Celery 下一次重试创建的新事件循环。
         await engine.dispose()

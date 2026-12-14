@@ -17,7 +17,9 @@ def test_development_settings_have_safe_rag_defaults() -> None:
     assert settings.embedding_model == "BAAI/bge-m3"
     assert settings.embedding_dimension == 1024
     assert settings.reranker_model == "BAAI/bge-reranker-v2-m3"
+    assert settings.rag_min_rerank_score == 0.1
     assert settings.langfuse_capture_content is False
+    assert settings.ragas_enabled is False
     assert settings.ab_expert_tenant_id == "default"
     assert settings.database_url.endswith(
         "agent_user:agent_password@localhost:5432/agent_db"

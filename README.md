@@ -131,6 +131,39 @@ uv run celery \
   --queues=agent
 ```
 
+运行 C6 Golden Dataset 评估。默认使用确定性 Answer Generator：
+
+```bash
+uv run python -m scripts.run_c6_evaluation \
+  --strategy all \
+  --embedding-mode http \
+  --reranker-mode http \
+  --answer-mode deterministic
+```
+
+比较两次评估运行：
+
+```bash
+uv run python -m scripts.compare_c6_evaluations <baseline_run_id> <candidate_run_id>
+```
+
+Langfuse 默认关闭。设置以下变量后，Agent Worker 会记录 Graph、检索、
+Reranker、LLM、引用校验和 DChat 发送链路：
+
+```dotenv
+LANGFUSE_ENABLED=true
+LANGFUSE_PUBLIC_KEY=
+LANGFUSE_SECRET_KEY=
+LANGFUSE_HOST=https://cloud.langfuse.com
+LANGFUSE_CAPTURE_CONTENT=false
+```
+
+Ragas LLM Judge 也只用于离线评估：
+
+```dotenv
+RAGAS_ENABLED=true
+```
+
 各部署角色按需安装可选依赖：
 
 ```bash

@@ -171,6 +171,7 @@ def build_expert_graph(
             }
         return {
             "draft_answer": answer.answer,
+            "draft_answer_status": answer.status,
             "citations": [
                 citation.model_dump(mode="json")
                 for citation in answer.citations
@@ -182,7 +183,7 @@ def build_expert_graph(
         from app.ab_expert.agent.answer import AnswerDraft, CitationClaim
 
         answer = AnswerDraft(
-            status="answered",
+            status=state.get("draft_answer_status") or "answered",
             answer=state.get("draft_answer") or "",
             citations=[
                 CitationClaim.model_validate(item)
@@ -195,7 +196,9 @@ def build_expert_graph(
         )
         return {
             "final_answer": validated.answer,
-            "answer_status": "answered" if validated.valid else "abstained",
+            "answer_status": (
+                validated.status if validated.valid else "abstained"
+            ),
             "citations": [
                 citation.model_dump(mode="json")
                 for citation in validated.citations
@@ -214,7 +217,12 @@ def build_expert_graph(
         )
 
     def route_after_citation(state: ExpertGraphState) -> str:
-        return END if state.get("citation_valid") else "query_duty"
+        if (
+            state.get("citation_valid")
+            and state.get("answer_status") == "answered"
+        ):
+            return END
+        return "query_duty"
 
     graph = StateGraph(ExpertGraphState)
     graph.add_node("route_intent", route_intent)

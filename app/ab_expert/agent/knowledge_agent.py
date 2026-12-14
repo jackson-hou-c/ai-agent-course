@@ -7,6 +7,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import BaseMessage
 from langchain_core.tools import tool
 
+from app.ab_expert.observability import NoopTraceRecorder, TraceRecorder
 from app.ab_expert.retrieval.schemas import RequestContext, RetrievalResponse
 from app.ab_expert.retrieval.service import KnowledgeRetrievalService
 from app.langchain_models.model_factory import LangChainModelFactory
@@ -31,8 +32,14 @@ class DeterministicKnowledgeAgent:
     从而不需要外部 LLM，同时仍验证检索和后续 Answer/Citation 流程。
     """
 
-    def __init__(self, retrieval_service: KnowledgeRetrievalService):
+    def __init__(
+        self,
+        retrieval_service: KnowledgeRetrievalService,
+        *,
+        tracer: TraceRecorder | None = None,
+    ):
         self.retrieval_service = retrieval_service
+        self.tracer = tracer or NoopTraceRecorder()
 
     async def retrieve(
         self,
@@ -40,10 +47,22 @@ class DeterministicKnowledgeAgent:
         question: str,
         context: RequestContext,
     ) -> RetrievalResponse:
-        return await self.retrieval_service.retrieve(
-            question=question,
-            context=context,
-        )
+        with self.tracer.stage(
+            name="search_ab_knowledge",
+            as_type="tool",
+            input_value=self.tracer.content(question),
+        ) as observation:
+            result = await self.retrieval_service.retrieve(
+                question=question,
+                context=context,
+            )
+            observation.update(
+                output={
+                    "evidence_count": len(result.evidence),
+                    "fallback_reason": result.fallback_reason,
+                }
+            )
+            return result
 
 
 class LangChainKnowledgeAgent:
@@ -59,6 +78,7 @@ class LangChainKnowledgeAgent:
         *,
         provider: str | None = None,
         model_name: str | None = None,
+        tracer: TraceRecorder | None = None,
     ):
         self.retrieval_service = retrieval_service
         self.model = LangChainModelFactory.create(
@@ -66,6 +86,7 @@ class LangChainKnowledgeAgent:
             model=model_name,
             temperature=0,
         )
+        self.tracer = tracer or NoopTraceRecorder()
 
     async def retrieve(
         self,
@@ -94,16 +115,26 @@ class LangChainKnowledgeAgent:
                 "不要修改 tenant、user、权限或文档版本。"
             ),
         )
-        result = await agent.ainvoke(
-            {
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": question,
-                    }
-                ]
-            }
-        )
+        with self.tracer.stage(
+            name="knowledge_agent",
+            as_type="agent",
+            input_value=self.tracer.content(question),
+        ) as observation:
+            result = await agent.ainvoke(
+                {
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": question,
+                        }
+                    ]
+                }
+            )
+            observation.update(
+                output={
+                    "message_count": len(result.get("messages", [])),
+                }
+            )
         retrieval_response = self._extract_tool_response(
             result.get("messages", [])
         )

@@ -16,7 +16,7 @@ from app.ab_expert.ingestion.service import KnowledgeIngestionService
 from app.ab_expert.ingestion.storage import LocalStorageService
 from app.ab_expert.retrieval.keyword_search import ElasticsearchKeywordSearcher
 from app.ab_expert.retrieval.reranker import DeterministicTestReranker
-from app.ab_expert.retrieval.schemas import RequestContext
+from app.ab_expert.retrieval.schemas import RequestContext, RetrievalOptions
 from app.ab_expert.retrieval.service import KnowledgeRetrievalService
 from app.models.ab_expert.knowledge import DocumentACL
 
@@ -258,6 +258,86 @@ async def test_post_verify_rejects_stale_acl_index_result(
         assert result.evidence == []
         assert result.fallback_reason == "no_retrieval_results"
         assert result.rejected_candidates
+    finally:
+        await service.close()
+        cleanup_store = ElasticsearchChunkStore(index_alias=alias)
+        await cleanup_store.delete_alias_and_index(index_name=f"{alias}-v1")
+        await cleanup_store.close()
+
+
+@pytest.mark.asyncio
+async def test_retrieval_strategy_switches_keep_acl_boundary(
+    db_session,
+    tmp_path,
+) -> None:
+    """C6 的 BM25-only 和 Vector-only 只改变召回路径，不改变权限。"""
+    tenant_id = f"tenant-{uuid4().hex}"
+    alias = f"test-c6-strategy-{uuid4().hex}"
+    document = raw_document(
+        source_id=f"source-{uuid4().hex}",
+        title="资源调度策略测试",
+        content="""# 资源调度
+
+资源池容量不足时，实验任务需要等待，排查时应检查任务优先级。
+""",
+        principal_type="group",
+        principal_id="ab_platform",
+    )
+    await ingest_document(
+        db_session,
+        tmp_path=tmp_path,
+        tenant_id=tenant_id,
+        document=document,
+        alias=alias,
+    )
+
+    service = KnowledgeRetrievalService(
+        db_session,
+        embedding_gateway=DeterministicTestEmbeddingGateway(
+            profile=TEST_PROFILE
+        ),
+        reranker=DeterministicTestReranker(),
+        keyword_searcher=ElasticsearchKeywordSearcher(index_alias=alias),
+    )
+    context = RequestContext(
+        tenant_id=tenant_id,
+        user_id="strategy-user",
+        username="strategy.user",
+        groups=("ab_platform",),
+        trace_id="trace-strategy",
+    )
+    try:
+        bm25 = await service.retrieve(
+            question="资源调度为什么等待？",
+            context=context,
+            options=RetrievalOptions(
+                use_query_rewrite=False,
+                use_bm25=True,
+                use_vector=False,
+                use_reranker=False,
+            ),
+        )
+        vector = await service.retrieve(
+            question="资源调度为什么等待？",
+            context=context,
+            options=RetrievalOptions(
+                use_query_rewrite=False,
+                use_bm25=False,
+                use_vector=True,
+                use_reranker=False,
+            ),
+        )
+
+        assert bm25.retrieval_mode == "bm25"
+        assert vector.retrieval_mode == "vector"
+        assert all(
+            candidate["matched_by"] == ["bm25"]
+            for candidate in bm25.candidate_snapshot
+        )
+        assert all(
+            candidate["matched_by"] == ["vector"]
+            for candidate in vector.candidate_snapshot
+        )
     finally:
         await service.close()
         cleanup_store = ElasticsearchChunkStore(index_alias=alias)

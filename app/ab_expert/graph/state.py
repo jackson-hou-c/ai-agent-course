@@ -34,6 +34,7 @@ class ExpertGraphState(TypedDict, total=False):
     fallback_reason: str | None
 
     draft_answer: str | None
+    draft_answer_status: str | None
     final_answer: str | None
     citations: list[dict[str, Any]]
     answer_status: str

@@ -1,5 +1,6 @@
 """验证 Webhook ACK、LangGraph 执行、DChat 发送和历史落库。"""
 
+from contextlib import contextmanager
 from uuid import uuid4
 
 import pytest
@@ -10,6 +11,7 @@ from app.ab_expert.agent.answer import (
     DeterministicAnswerGenerator,
 )
 from app.ab_expert.graph.builder import GraphDependencies, build_expert_graph
+from app.ab_expert.observability import NoopTraceRecorder, TraceHandle
 from app.ab_expert.retrieval.schemas import (
     EvidenceItem,
     EvidenceSource,
@@ -129,6 +131,27 @@ class FailAfterStartDChatClient:
         )
 
 
+class FakeTraceRecorder(NoopTraceRecorder):
+    """向 Query Log 注入稳定 Langfuse Trace ID，不访问外部平台。"""
+
+    @contextmanager
+    def start_trace(
+        self,
+        *,
+        business_trace_id: str,
+        run_id: str,
+        question: str,
+        metadata=None,
+        user_id: str | None = None,
+        session_id: str | None = None,
+        tags: list[str] | None = None,
+    ):
+        yield TraceHandle(
+            langfuse_trace_id=f"lf-{run_id}",
+            callbacks=[],
+        )
+
+
 def webhook_payload(message_key: str) -> DchatWebhookRequest:
     return DchatWebhookRequest(
         message_key=message_key,
@@ -210,6 +233,7 @@ async def test_inbound_run_executes_graph_sends_and_persists(db_session) -> None
         db_session,
         graph=graph,
         dchat_client=dchat,
+        tracer=FakeTraceRecorder(),
     )
     result = await processor.process_run(accepted.run_id)
     duplicate = await processor.process_run(accepted.run_id)
@@ -234,6 +258,8 @@ async def test_inbound_run_executes_graph_sends_and_persists(db_session) -> None
     assert ticket is not None and ticket.status == "replied"
     assert turn is not None and "资源池容量" in (turn.answer or "")
     assert query_log is not None and query_log.answer_status == "answered"
+    assert query_log.langfuse_trace_id == f"lf-{accepted.run_id}"
+    assert query_log.prompt_version == "c6-answer-v2"
     assert len(dchat.messages) == 1
     assert dchat.messages[0]["message_unique_id"] == "stream-1"
     assert duplicate["duplicate"] is True

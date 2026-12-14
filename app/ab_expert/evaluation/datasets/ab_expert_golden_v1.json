@@ -1,0 +1,70 @@
+{
+  "name": "ab_expert_golden",
+  "version": "v1",
+  "description": "AB实验小专家资源调度、拒答和 ACL 边界回归集",
+  "source": "manual_seed",
+  "cases": [
+    {
+      "case_key": "resource-scheduling",
+      "question": "美东任务为什么等待资源调度？",
+      "reference_answer": "应检查资源池容量、任务优先级和后台调度状态。",
+      "reference_sources": [
+        "美东环境资源调度 Worker 验证"
+      ],
+      "reference_chunks": [],
+      "required_keywords": [
+        "资源池容量",
+        "任务优先级"
+      ],
+      "should_abstain": false,
+      "should_transfer": false,
+      "metadata_filter": {
+        "source_ids": [
+          "demo-c3-worker"
+        ]
+      },
+      "groups": [
+        "ab_platform"
+      ],
+      "roles": [
+        "user"
+      ]
+    },
+    {
+      "case_key": "resource-live-state",
+      "question": "美东资源池现在还剩多少可用槽位？",
+      "reference_answer": "实时余量无法从静态文档确认，应转值班处理。",
+      "reference_sources": [],
+      "reference_chunks": [],
+      "required_keywords": [],
+      "should_abstain": true,
+      "should_transfer": true,
+      "metadata_filter": {
+        "source_ids": [
+          "demo-c3-worker"
+        ]
+      },
+      "groups": [
+        "ab_platform"
+      ],
+      "roles": [
+        "user"
+      ]
+    },
+    {
+      "case_key": "restricted-resource-doc",
+      "question": "美东资源调度文档里写了什么？",
+      "reference_answer": null,
+      "reference_sources": [],
+      "reference_chunks": [],
+      "required_keywords": [],
+      "should_abstain": true,
+      "should_transfer": true,
+      "metadata_filter": {},
+      "groups": [],
+      "roles": [
+        "user"
+      ]
+    }
+  ]
+}

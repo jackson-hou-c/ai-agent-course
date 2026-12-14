@@ -36,6 +36,32 @@ class SearchFilters(BaseModel):
     directory_ids: list[str] = Field(default_factory=list)
 
 
+class RetrievalOptions(BaseModel):
+    """一次检索可切换的能力组合。
+
+    这些开关只用于离线评估和受控实验，不能改变 tenant、ACL、status、
+    latest 和 active 等安全条件。
+    """
+
+    use_query_rewrite: bool = True
+    use_bm25: bool = True
+    use_vector: bool = True
+    use_reranker: bool = True
+
+    @property
+    def mode_name(self) -> str:
+        """返回稳定的评估模式名称。"""
+        if self.use_bm25 and self.use_vector:
+            base = "hybrid"
+        elif self.use_bm25:
+            base = "bm25"
+        elif self.use_vector:
+            base = "vector"
+        else:
+            base = "disabled"
+        return f"{base}_rerank" if self.use_reranker else base
+
+
 class KnowledgeSearchRequest(BaseModel):
     """内部知识检索 API 请求。"""
 
@@ -115,3 +141,4 @@ class RetrievalResponse(BaseModel):
     stage_timings: dict[str, float] = Field(default_factory=dict)
     embedding_profile: str
     reranker_used: bool = False
+    retrieval_mode: str = "hybrid_rerank"

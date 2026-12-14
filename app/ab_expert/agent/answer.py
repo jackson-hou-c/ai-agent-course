@@ -1,11 +1,13 @@
 """基于证据的 Answer Chain 和引用真实性校验。"""
 
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
 from app.ab_expert.retrieval.schemas import EvidenceItem, RetrievalResponse
 from app.langchain_models.model_factory import LangChainModelFactory
+
+ANSWER_PROMPT_VERSION = "c6-answer-v2"
 
 
 class CitationClaim(BaseModel):
@@ -18,7 +20,9 @@ class CitationClaim(BaseModel):
 class AnswerDraft(BaseModel):
     """模型输出必须遵守的结构化回答格式。"""
 
-    status: str = Field(description="answered 或 abstained")
+    status: Literal["answered", "abstained"] = Field(
+        description="能回答时用 answered，资料不足时用 abstained"
+    )
     answer: str
     citations: list[CitationClaim] = Field(default_factory=list)
 
@@ -113,7 +117,14 @@ class LangChainAnswerGenerator:
                     "system",
                     "你是 AB 实验答疑助手。只能使用给定资料回答；"
                     "引用只能使用 Context 中真实存在的 citation_id；"
-                    "资料不足时必须 abstain，不得使用外部知识补事实。",
+                    "对于“为什么、怎么排查、如何处理”一类问题，只要 Context "
+                    "给出了常见原因、排查方向或处理步骤，必须直接总结这些内容，"
+                    "不要以“资料未给出具体原因”开头，也不要仅因无法确认当前"
+                    "实时状态而拒答；"
+                    "只有用户明确询问当前实时值、当前状态或剩余量，且 Context "
+                    "没有该数据时，才返回 abstained，不得猜测；"
+                    "answered 只保留与问题直接相关的事实，不要把转人工建议写进 "
+                    "answered 正文；资料不足不得使用外部知识补事实。",
                 ),
                 (
                     "human",

@@ -77,7 +77,7 @@ class Settings(BaseSettings):
     rag_child_min_tokens: int = Field(default=180, ge=1)
     rag_child_max_tokens: int = Field(default=320, ge=1)
     rag_child_overlap_tokens: int = Field(default=50, ge=0)
-    rag_min_rerank_score: float = Field(default=0.05, ge=0.0, le=1.0)
+    rag_min_rerank_score: float = Field(default=0.1, ge=0.0, le=1.0)
     ingestion_min_content_chars: int = Field(default=50, ge=1)
     ingestion_max_replacement_char_ratio: float = Field(default=0.01, ge=0, le=1)
 
@@ -89,6 +89,13 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("LANGFUSE_HOST", "LANGFUSE_BASE_URL"),
     )
     langfuse_capture_content: bool = Field(default=False)
+
+    ragas_enabled: bool = Field(default=False)
+    ragas_batch_size: int = Field(default=4, ge=1)
+    ragas_min_faithfulness: float = Field(default=0.70, ge=0.0, le=1.0)
+    ragas_min_answer_relevance: float = Field(default=0.70, ge=0.0, le=1.0)
+    ragas_min_context_relevance: float = Field(default=0.60, ge=0.0, le=1.0)
+    ragas_min_answer_correctness: float = Field(default=0.70, ge=0.0, le=1.0)
 
     dchat_base_url: str = Field(default="")
     dchat_bot_id: str = Field(default="")
