@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from app.ab_expert.api.duty import router as ab_expert_duty_router
 from app.ab_expert.api.history import router as ab_expert_history_router
 from app.ab_expert.api.retrieval import router as ab_expert_retrieval_router
+from app.ab_expert.api.dchat import router as ab_expert_dchat_router
 from app.api.v1.advanced_retrieval import router as advanced_retrieval_router
 from app.api.v1.chat import router as chat_router
 from app.api.v1.conversations import router as conversations_router
@@ -110,4 +111,8 @@ api_router.include_router(
 api_router.include_router(
     ab_expert_retrieval_router,
     tags=["AB Expert Retrieval"],
+)
+api_router.include_router(
+    ab_expert_dchat_router,
+    tags=["AB Expert DChat"],
 )

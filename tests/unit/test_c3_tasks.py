@@ -14,3 +14,7 @@ def test_ingestion_task_is_registered() -> None:
     celery_app.loader.import_default_modules()
 
     assert "ab_expert.process_knowledge_document" in celery_app.tasks
+    assert (
+        celery_app.conf.task_routes["ab_expert.process_inbound_run"]["queue"]
+        == "agent"
+    )

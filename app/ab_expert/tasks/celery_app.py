@@ -8,7 +8,10 @@ celery_app = Celery(
     "ab_expert",
     broker=settings.celery_broker_url,
     backend=settings.celery_result_backend,
-    include=["app.ab_expert.tasks.ingestion_tasks"],
+    include=[
+        "app.ab_expert.tasks.ingestion_tasks",
+        "app.ab_expert.tasks.inbound_tasks",
+    ],
 )
 
 celery_app.conf.update(
@@ -22,6 +25,7 @@ celery_app.conf.update(
     task_default_queue="ingestion",
     task_routes={
         "ab_expert.process_knowledge_document": {"queue": "ingestion"},
+        "ab_expert.process_inbound_run": {"queue": "agent"},
     },
     task_soft_time_limit=60 * 20,
     task_time_limit=60 * 25,

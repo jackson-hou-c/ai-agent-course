@@ -93,8 +93,14 @@ class Settings(BaseSettings):
     dchat_base_url: str = Field(default="")
     dchat_bot_id: str = Field(default="")
     dchat_webhook_token: str = Field(default="")
+    dchat_client_id: str = Field(default="")
+    dchat_client_secret: str = Field(default="")
+    dchat_send_mode: Literal["http", "fake"] = Field(default="http")
     dchat_ack_deadline_ms: int = Field(default=5000, ge=1)
     dchat_outbound_qps: int = Field(default=5, ge=1)
+    langgraph_checkpoint_url: str = Field(
+        default="postgresql://agent_user:agent_password@localhost:5432/agent_db"
+    )
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -134,14 +140,23 @@ class Settings(BaseSettings):
         if self.is_production:
             missing: list[str] = []
 
+            if self.dchat_send_mode == "fake":
+                raise ValueError("DCHAT_SEND_MODE=fake is forbidden in production")
             if self.app_api_key == "dev-api-key-123":
                 missing.append("APP_API_KEY")
             if not self.embedding_model_revision:
                 missing.append("EMBEDDING_MODEL_REVISION")
             if not self.dchat_base_url:
                 missing.append("DCHAT_BASE_URL")
-            if not self.dchat_webhook_token:
+            if (
+                not self.dchat_webhook_token
+                or self.dchat_webhook_token == "dev-webhook-token"
+            ):
                 missing.append("DCHAT_WEBHOOK_TOKEN")
+            if not self.dchat_client_id:
+                missing.append("DCHAT_CLIENT_ID")
+            if not self.dchat_client_secret:
+                missing.append("DCHAT_CLIENT_SECRET")
             if self.langfuse_enabled and (
                 not self.langfuse_public_key or not self.langfuse_secret_key
             ):

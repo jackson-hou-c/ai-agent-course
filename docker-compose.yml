@@ -116,6 +116,57 @@ services:
     volumes:
       - ab_expert_storage:/app/storage/ab_expert
 
+  agent-worker:
+    profiles: ["workers"]
+    build:
+      context: .
+      dockerfile: docker/ingestion-worker.Dockerfile
+    container_name: ai_agent_agent_worker
+    restart: unless-stopped
+    command:
+      [
+        "celery",
+        "-A",
+        "app.ab_expert.tasks.celery_app:celery_app",
+        "worker",
+        "--loglevel=INFO",
+        "--queues=agent",
+        "--concurrency=2",
+      ]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agent_user}:${POSTGRES_PASSWORD:-agent_password}@postgres:5432/${POSTGRES_DB:-agent_db}
+      REDIS_URL: redis://:${REDIS_PASSWORD:-redis123}@redis:6379/0
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-redis123}@redis:6379/1
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-redis123}@redis:6379/2
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      EMBEDDING_API_URL: http://rag-inference:8001
+      RERANKER_API_URL: http://rag-inference:8001
+      LANGGRAPH_CHECKPOINT_URL: postgresql://${POSTGRES_USER:-agent_user}:${POSTGRES_PASSWORD:-agent_password}@postgres:5432/${POSTGRES_DB:-agent_db}
+      STORAGE_ROOT: /app/storage/ab_expert
+      AB_EXPERT_TENANT_ID: ${AB_EXPERT_TENANT_ID:-default}
+      DEFAULT_LLM_PROVIDER: ${DEFAULT_LLM_PROVIDER:-deepseek}
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-deepseek-chat}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      QWEN_BASE_URL: ${QWEN_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      DCHAT_BASE_URL: ${DCHAT_BASE_URL:-}
+      DCHAT_BOT_ID: ${DCHAT_BOT_ID:-}
+      DCHAT_CLIENT_ID: ${DCHAT_CLIENT_ID:-}
+      DCHAT_CLIENT_SECRET: ${DCHAT_CLIENT_SECRET:-}
+      DCHAT_SEND_MODE: ${DCHAT_SEND_MODE:-http}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    volumes:
+      - ab_expert_storage:/app/storage/ab_expert
+
 volumes:
   postgres_data:
     name: ab_expert_postgres_data

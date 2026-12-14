@@ -108,6 +108,29 @@ uv run python -m scripts.demo_c4_retrieve
 
 该脚本使用确定性测试向量，只用于验证检索链路和 ACL。
 
+使用本地确定性模型和 Fake DChat 执行 C5 Inbound 全流程：
+
+```bash
+uv run python -m scripts.demo_c5_inbound
+```
+
+C5 Webhook 入口：
+
+```text
+POST /api/v1/ab-expert/dchat/webhook
+Header: x-webhook-token=<DCHAT_WEBHOOK_TOKEN>
+```
+
+Agent Worker 监听独立 `agent` 队列：
+
+```bash
+uv run celery \
+  -A app.ab_expert.tasks.celery_app:celery_app \
+  worker \
+  --loglevel=INFO \
+  --queues=agent
+```
+
 各部署角色按需安装可选依赖：
 
 ```bash

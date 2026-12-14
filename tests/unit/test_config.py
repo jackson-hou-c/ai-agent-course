@@ -44,9 +44,27 @@ def test_production_settings_accept_explicit_runtime_values() -> None:
         embedding_model_revision="release-2026-12",
         dchat_base_url="https://dchat.example.com",
         dchat_webhook_token="production-webhook-token",
+        dchat_client_id="test-client-id",
+        dchat_client_secret="test-client-secret",
     )
 
     assert settings.is_production is True
+
+
+def test_production_settings_reject_fake_dchat_mode() -> None:
+    """生产环境不能静默跳过真实 DChat 投递。"""
+    with pytest.raises(ValidationError, match="DCHAT_SEND_MODE=fake"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            app_api_key="production-api-key",
+            embedding_model_revision="release-2026-12",
+            dchat_base_url="https://dchat.example.com",
+            dchat_webhook_token="production-webhook-token",
+            dchat_client_id="test-client-id",
+            dchat_client_secret="test-client-secret",
+            dchat_send_mode="fake",
+        )
 
 
 def test_final_k_cannot_exceed_candidate_count() -> None:

@@ -1,7 +1,7 @@
 # AB实验小专家：实施执行清单
 
 > 当前分支：`feature/ab-master`
-> 实施基线：`923bcc3`
+> 实施基线：`59c0afb`
 > 输入文档：[企业级 RAG 实现文档](/Users/test/Desktop/python-aiagent/ai-agent-course/ai-agent-course/docs/AB实验小专家_企业级RAG实现文档.md)
 > 使用方式：按阶段实施，每个阶段完成后先检查，再进入下一阶段
 
@@ -477,7 +477,7 @@ Smoke Test：真实 BGE-M3，验证加载、维度、批处理和延迟
 
 # 七、C4：混合检索
 
-> 当前状态：已实现，等待用户验收
+> 当前状态：已验收，进入 C5
 
 ## 实现顺序
 
@@ -554,6 +554,8 @@ RequestContext
 ---
 
 # 八、C5：LangGraph、Agent 与 DChat
+
+> 当前状态：已实现，等待用户验收
 
 ## 实现顺序
 

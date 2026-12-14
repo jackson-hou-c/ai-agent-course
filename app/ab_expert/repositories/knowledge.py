@@ -355,6 +355,24 @@ class EmbeddingRepository(SqlAlchemyRepository):
 
 
 class KnowledgeQueryLogRepository(SqlAlchemyRepository):
+    async def get_by_message_key(
+        self,
+        *,
+        tenant_id: str,
+        message_key: str,
+    ) -> KnowledgeQueryLog | None:
+        """按租户和消息幂等键读取已有 Query Log。
+
+        Worker 可能在 Query Log 已提交、Webhook 尚未标记 done 之间退出。
+        重试时先读取已有记录，避免同一轮问答出现多条审计记录。
+        """
+        return await self.session.scalar(
+            select(KnowledgeQueryLog).where(
+                KnowledgeQueryLog.tenant_id == tenant_id,
+                KnowledgeQueryLog.message_key == message_key,
+            )
+        )
+
     async def create(
         self,
         *,

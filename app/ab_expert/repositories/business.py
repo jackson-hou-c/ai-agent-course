@@ -27,6 +27,19 @@ class WebhookEventRepository(SqlAlchemyRepository):
             select(WebhookEvent).where(WebhookEvent.message_key == message_key)
         )
 
+    async def get_by_run_id(self, run_id: UUID) -> WebhookEvent | None:
+        return await self.session.scalar(
+            select(WebhookEvent).where(WebhookEvent.run_id == run_id)
+        )
+
+    async def mark_status(self, *, run_id: UUID, status: str) -> None:
+        """更新 Webhook 异步处理状态。"""
+        await self.session.execute(
+            update(WebhookEvent)
+            .where(WebhookEvent.run_id == run_id)
+            .values(status=status)
+        )
+
     async def register(
         self,
         *,
@@ -108,6 +121,88 @@ class InboundTicketRepository(SqlAlchemyRepository):
         if existing is None:
             raise RuntimeError("inbound_ticket conflict did not resolve to a row")
         return existing, False
+
+    async def prepare_reply(
+        self,
+        *,
+        ticket_id: UUID,
+        route: str,
+        answer_status: str,
+        answer_md: str,
+        sources: list[dict[str, Any]],
+        dchat_stream_id: str | None,
+    ) -> None:
+        """在调用外部 DChat 前保存可恢复的回复计划。
+
+        Graph 和 LLM 可能耗时较长，外部发送也可能在任意网络阶段中断。
+        因此先把路由、最终答案、来源和已有气泡 ID 写入 PostgreSQL，再执行
+        外部发送。Worker 重试时可以直接复用这些数据，避免再次运行 LLM 或
+        生成另一份答案。
+
+        `status=sending` 表示答案已经生成但尚未确认投递；`work_node`
+        暂时保存 answered、transferred 或 abstained，供重试恢复业务语义。
+        """
+        await self.session.execute(
+            update(InboundTicket)
+            .where(InboundTicket.id == ticket_id)
+            .values(
+                route=route,
+                status="sending",
+                work_node=answer_status,
+                answer_md=answer_md,
+                sources_json=sources,
+                dchat_stream_id=dchat_stream_id,
+                last_activity_at=func.now(),
+            )
+        )
+
+    async def set_dchat_stream_id(
+        self,
+        *,
+        ticket_id: UUID,
+        dchat_stream_id: str,
+    ) -> None:
+        """在 start 成功、finish 尚未执行时立即持久化 DChat 气泡 ID。
+
+        该更新必须独立提交。否则 Worker 在 start 后崩溃时，重试会重新创建
+        一条气泡，造成用户看到多条“正在处理”或重复回复。
+        """
+        await self.session.execute(
+            update(InboundTicket)
+            .where(InboundTicket.id == ticket_id)
+            .values(
+                dchat_stream_id=dchat_stream_id,
+                last_activity_at=func.now(),
+            )
+        )
+
+    async def mark_reply_sent(
+        self,
+        *,
+        ticket_id: UUID,
+        answer_status: str,
+        dchat_stream_id: str | None,
+    ) -> None:
+        """只在 DChat 明确成功返回后把工单切换为已投递终态。
+
+        answered 对应 replied；转人工和拒答保留独立终态，便于运营人员区分
+        “机器人已回复”“已转值班”和“无法给出确定答案”。
+        """
+        terminal_status = {
+            "answered": "replied",
+            "transferred": "transferred",
+            "abstained": "abstained",
+        }.get(answer_status, answer_status)
+        await self.session.execute(
+            update(InboundTicket)
+            .where(InboundTicket.id == ticket_id)
+            .values(
+                status=terminal_status,
+                work_node=answer_status,
+                dchat_stream_id=dchat_stream_id,
+                last_activity_at=func.now(),
+            )
+        )
 
 
 class QaHistoryRepository(SqlAlchemyRepository):
@@ -427,4 +522,12 @@ class OutboxRepository(SqlAlchemyRepository):
                 retry_count=OutboxEvent.retry_count + 1,
                 error_message=error_message,
             )
+        )
+
+    async def mark_done_by_key(self, idempotency_key: str) -> None:
+        """按幂等键标记入站处理事件完成。"""
+        await self.session.execute(
+            update(OutboxEvent)
+            .where(OutboxEvent.idempotency_key == idempotency_key)
+            .values(status="done", error_message=None)
         )
